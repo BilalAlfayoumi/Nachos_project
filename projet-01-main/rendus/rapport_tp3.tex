@@ -1,0 +1,147 @@
+% Rapport TP3 Systemes d'Exploitation reformule en Q/R
+\documentclass[12pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[french]{babel}
+\usepackage{geometry}
+\usepackage{enumitem}
+\usepackage{hyperref}
+\geometry{margin=2.5cm}
+
+\title{TP3 Syst\`emes d'Exploitation\\Pagination et Processus}
+\author{Bin\^ome : Ait Issad Mohamed Said\\Al Fayoumi Bilal}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\tableofcontents
+\newpage
+
+\section{Objectif du TP}
+\textbf{Question :} Quel \`etait l'objectif principal de ce TP ?\\
+\textbf{R\'eponse :} Ce troisi\`eme TP visait \`a impl\'ementer la pagination compl\`ete de Nachos, corriger le chargement virtuel des programmes utilisateurs et autoriser l'ex\'ecution simultan\'ee de plusieurs processus disposant chacun de leur propre table de pages.
+
+\section{Questions/Réponses ciblées}
+\subsection{Chargement direct en mémoire physique}
+\textbf{Question :} \og Curieusement, on lui fait écrire directement en mémoire physique MIPS. À quoi le voit-on ?\fg\\
+\textbf{Réponse :} Dans l’implémentation d’origine d’\texttt{AddrSpace::AddrSpace}, les segments étaient copiés avec \texttt{executable->ReadAt(\&machine->mainMemory[...])}. Le pointeur passé à \texttt{ReadAt} correspondait donc à la RAM physique (\texttt{machine->mainMemory}) et non à l’espace virtuel de l’utilisateur, ce qui prouvait que la translation était court-circuitée.
+
+\subsection{PageProvider global}
+\textbf{Question :} \og Pourquoi faut-il un seul objet de classe \texttt{PageProvider} et quelles méthodes expose-t-il ?\fg\\
+\textbf{Réponse :} \texttt{PageProvider} encapsule la bitmap des pages physiques et fournit:
+\begin{itemize}[leftmargin=*]
+    \item \texttt{GetEmptyPage()} : retourne le numéro d’une page libre et nettoie son contenu avec \texttt{memset}.
+    \item \texttt{ReleasePage(num)} : remet la page à disposition.
+    \item \texttt{NumAvailPage()} : compte les pages libres restantes.
+\end{itemize}
+Une seule instance globale évite que deux allocateurs marquent simultanément la même page comme libre ; elle est donc créée dans \texttt{Initialize()} juste après la machine.
+
+\subsection{Gestion des erreurs d’allocation}
+\textbf{Question :} \og Quel type d’erreur peut survenir lors de l’allocation de pages et comment la traiter ?\fg\\
+\textbf{Réponse :} \texttt{GetEmptyPage()} peut échouer lorsque la RAM est saturée et renvoyer \texttt{-1}. \texttt{AddrSpace::AddrSpace} détecte ce cas, déclenche un \texttt{ASSERT} ou lève \texttt{std::bad\_alloc}, ce qui évite d’écraser des pages déjà utilisées. Pendant le débogage, l’option \texttt{-d a} et les SVG (\texttt{memory.svg}, \texttt{addrspace.svg}) ont permis de visualiser ces erreurs.
+
+\subsection{Multi-programmation}
+\textbf{Question :} \og Puisque seule une partie de la mémoire physique est utilisée, pourquoi ne pas conserver plusieurs programmes en même temps ?\fg\\
+\textbf{Réponse :} Chaque processus n’occupe qu’un sous-ensemble des pages physiques. En combinant \texttt{PageProvider} et \texttt{ForkExec}/\texttt{Exec}, on peut créer plusieurs \texttt{AddrSpace} simultanément tant qu’il reste des frames libres. C’est ce que démontrent les tests lançant plusieurs \texttt{../test/userpages0} ou un mélange \texttt{userpages0}/\texttt{userpages1}.
+
+\subsection{Console et threads détruits (Bonus II.6)}
+\textbf{Question :} \og Si un thread est tué pendant un \texttt{PutString}, comment libérer le verrou console ?\fg\\
+\textbf{Réponse :} \texttt{ConsoleDriver} mémorise désormais le propriétaire du sémaphore (\texttt{consoleOwner}). \texttt{do\_ThreadExit()} appelle \texttt{consoledriver->ReleaseForThread(currentThread)} pour relâcher le verrou si le thread en cours l’avait acquis. Ainsi, un \texttt{PutString} interrompu ne bloque plus définitivement la console.
+
+\subsection{Valgrind (Bonus II.7)}
+\textbf{Question :} \og Comment montrer que les processus Nachos libèrent leurs ressources et pourquoi Valgrind signale-t-il encore la pile du dernier thread ?\fg\\
+\textbf{Réponse :} En lançant \texttt{valgrind --leak-check=full ./nachos -x ../test/userpages0}, toutes les allocations liées aux processus (AddrSpace, pages, sémaphores, etc.) sont libérées. Il reste seulement :
+\begin{itemize}[leftmargin=*]
+    \item l’objet \texttt{ConsoleDriver}, volontairement non détruit avant \texttt{Powerdown};
+    \item la pile du dernier thread noyau, encore active lorsque la machine s’éteint (on ne peut pas détruire sa propre pile).
+\end{itemize}
+Ces alertes sont donc attendues.
+
+\subsection{Shell (Bonus Partie III)}
+\textbf{Question :} \og Comment valider l’implémentation du shell inspiré de \texttt{test/shell.c} ?\fg\\
+\textbf{Réponse :} Après avoir implémenté \texttt{Read}, \texttt{Write}, \texttt{Exec} et \texttt{Join}, on peut lancer \texttt{./nachos -x ../test/shell} et tester des commandes :
+\begin{itemize}[leftmargin=*]
+    \item \texttt{../test/userpages0} exécute le programme puis revient au prompt.
+    \item Un nom inexistant affiche \og No such file\fg.
+    \item On quitte avec \texttt{Ctrl+C}, ce qui montre que la boucle shell fonctionne.
+\end{itemize}
+
+\section{Bilan}
+\subsection{Fonctionnalit\'es valid\'ees}
+\textbf{Question :} Quelles fonctionnalit\'es sont pleinement op\'erationnelles ?\\
+\textbf{R\'eponse :}
+\begin{itemize}[leftmargin=*]
+    \item \textbf{Chargement virtuel ma\^tris\'e} : \texttt{ReadAtVirtual} remplace l'ancien \texttt{ReadAt} direct, passe par \texttt{WriteMem} et respecte la traduction d'adresses, y compris lorsque la page virtuelle \texttt{i} est mapp\'ee sur la page physique \texttt{i+1}.
+    \item \textbf{PageProvider fiable} : l'unique instance globale g\`ere l'allocation, remet \`a z\'ero les pages via \texttt{memset}, lib\`ere proprement et fournit un \texttt{NumAvailPage()} coh\'erent.
+    \item \textbf{Multi-processus stable} : l'appel syst\`eme \texttt{ForkExec} lance plusieurs processus utilisateurs en parall\`ele sans perturber leurs tables de pages, tout en restant compatible avec des threads multiples.
+    \item \textbf{Fin de processus propre} : \texttt{Exit()} laisse vivre les autres processus ; seul le dernier invoque \texttt{Powerdown()} tandis que les autres lib\`erent leur espace d'adressage.
+\end{itemize}
+
+\subsection{Fonctionnalit\'es hors p\'erim\`etre}
+\textbf{Question :} Quelles t\^aches ont \`et\'e exclues du programme ?\\
+\textbf{R\'eponse :}
+\begin{itemize}[leftmargin=*]
+    \item Pas de TLB ni de swap.
+    \item Pas de shell ni de commandes avanc\'ees.
+    \item Pas d'optimisation : la copie octet par octet via \texttt{WriteMem} est volontairement conserv\'ee.
+\end{itemize}
+
+\section{Points d\'elicats}
+\subsection{Chargement utilisateur}
+\textbf{Question :} Comment le chargement du programme utilisateur a-t-il \`et\'e corrig\'e ?\\
+\textbf{R\'eponse :} L'ancien \texttt{executable->ReadAt()} \'ecrivait directement en RAM physique. La nouvelle fonction \texttt{ReadAtVirtual(...)} proc\`ede ainsi :
+\begin{enumerate}[leftmargin=*]
+    \item sauvegarde de la \textit{page table} du noyau ;
+    \item installation de la \textit{page table} de l'espace utilisateur cibl\'e ;
+    \item lecture du binaire dans un tampon noyau ;
+    \item copie via \texttt{WriteMem} pour laisser la MMU traduire ;
+    \item restauration de la \textit{page table} noyau.
+\end{enumerate}
+Cette routine garantit des \`ecritures coh\'erentes, m\^eme lorsque pages virtuelles et physiques ne correspondent pas.
+
+\subsection{PageProvider unique}
+\textbf{Question :} Quels \'ecueils a pos\'e l'unique PageProvider ?\\
+\textbf{R\'eponse :} Il fallait \`a la fois emp\^echer les collisions d'allocation, g\'erer l'absence de pages libres dans \texttt{GetEmptyPage()} et v\'erifier via des tests al\'eatoires que le code ne d\'epend d'aucun ordre particulier.
+
+\subsection{Multi-processus et multi-threads}
+\textbf{Question :} Comment la cohabitation processus/threads a-t-elle \`et\'e fiabilis\'ee ?\\
+\textbf{R\'eponse :} Les interactions entre \texttt{ForkExec}, \texttt{ThreadStart}/\texttt{StartUserProc} et \texttt{Exit()} ont conduit \`a regrouper le comptage de threads dans \texttt{AddrSpace} et \`a clarifier la lib\'eration des ressources par le dernier thread d'un processus.
+
+\section{Limitations}
+\subsection{Contraintes globales}
+\textbf{Question :} Quelles limitations g\'en\'erales subsistent ?\\
+\textbf{R\'eponse :}
+\begin{itemize}[leftmargin=*]
+    \item Pas de swap : une saturation de la RAM emp\^eche tout nouveau processus.
+    \item Politique d'allocation basique : le \textit{PageProvider} n'applique ni LRU ni FIFO.
+    \item Chargement co\^uteux : la copie octet par octet via \texttt{WriteMem} reste lente.
+    \item Gestion d'erreurs minimale dans \texttt{ForkExec} (un fichier manquant renvoie simplement \texttt{-1}).
+\end{itemize}
+
+\subsection{Limitations majeures}
+\textbf{Question :} Quelles limites sont jug\'ees les plus p\'enalisantes ?\\
+\textbf{R\'eponse :}
+\begin{itemize}[leftmargin=*]
+    \item L'absence de swap emp\^eche d'ex\'ecuter des charges tr\`es lourdes.
+    \item L'allocation al\'eatoire peut fragmenter la m\'emoire physique, m\^eme si elle a aid\'e au d\'ebuggage.
+\end{itemize}
+
+\section{Tests}
+\subsection{Campagne de validation}
+\textbf{Question :} Comment la solution a-t-elle \`et\'e test\'ee ?\\
+\textbf{R\'eponse :}
+\begin{itemize}[leftmargin=*]
+    \item \textbf{Test minimal \texttt{userpages0}} : v\'erifie \texttt{PutChar}/\texttt{PutString} et le chargement virtuel.
+    \item \textbf{Test de d\'ecalage virtuel/physique} : suit le cas \texttt{i -> i+1} avec \texttt{-d a} et \texttt{memory.svg}.
+    \item \textbf{Test multi-processus} : \texttt{ForkExec("../test/userpages0"); ForkExec("../test/userpages1");} s'ex\'ecutent en parall\`ele sans conflits.
+    \item \textbf{Test multi-threads} : des programmes \`a base de \texttt{ThreadCreate} confirment la conservation de la bonne \textit{page table} par thread.
+    \item \textbf{Test de terminaison} : seul le dernier processus appelle \texttt{Powerdown()}, les autres lib\`erent leur \texttt{AddrSpace}.
+    \item \textbf{Test m\'emoire} : des allocations successives surveillent \texttt{NumAvailPage()} et utilisent un ordre al\'eatoire pour \'eliminer toute hypoth\`ese cach\'ee.
+\end{itemize}
+
+\section*{Conclusion}
+\textbf{Question :} Quelle conclusion retenir ?\\
+\textbf{R\'eponse :} La pagination de Nachos est d\'esormais fiable pour les sc\'enarios vis\'es : chargement virtuel correct, multi-processus/multi-threads stable et lib\'eration propre des ressources. L'absence de swap demeure la principale limite pour aller plus loin, mais la base est pr\^ete pour des am\'eliorations futures.
+
+\end{document}
